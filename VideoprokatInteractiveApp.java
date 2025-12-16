@@ -60,6 +60,9 @@ public class VideoprokatInteractiveApp {
         // Загрузка данных из файлов или создание тестовых данных
         loadDataFromFiles();
         
+        // Загрузка финансовых данных
+        loadFinancialDataFromFile("financial_data.txt");
+        
         // Если файлов нет или они пустые, создаем тестовые данные
         if (clients.isEmpty() && catalog.getAllItems().isEmpty()) {
             createTestData();
@@ -806,9 +809,16 @@ public class VideoprokatInteractiveApp {
                 rentalDate, returnDate);
             
             if (rental != null) {
+                // Обновляем дневной доход при создании аренды
+                dailyRevenue += rental.getTotalCost();
+                
                 System.out.println("\n✓ Аренда успешно оформлена!");
                 System.out.println("ID аренды: " + rental.getRentalId());
                 System.out.println("Дата возврата: " + returnDate);
+                System.out.println("Сумма к оплате: " + String.format("%.2f", rental.getTotalCost()) + " руб.");
+                
+                // Сохраняем финансовые данные
+                saveFinancialDataToFile("financial_data.txt");
             } else {
                 System.out.println("\n✗ Ошибка при оформлении аренды.");
             }
@@ -932,6 +942,9 @@ public class VideoprokatInteractiveApp {
         // Обновляем дневной доход
         dailyRevenue += totalReturn;
 
+        // Сохраняем финансовые данные
+        saveFinancialDataToFile("financial_data.txt");
+
         pause();
     }
 
@@ -947,6 +960,7 @@ public class VideoprokatInteractiveApp {
             System.out.println("  4. Отчет по просрочкам");
             System.out.println("  5. Дашборд текущего дня" +
                 (currentUser.hasPermission("view_all_reports") ? "" : " [НЕДОСТУПНО]"));
+            System.out.println("  6. Сохранить отчеты в файлы");
             System.out.println("  0. Назад");
             System.out.println();
 
@@ -972,6 +986,14 @@ public class VideoprokatInteractiveApp {
                         System.out.println("\n✗ Недостаточно прав.");
                         pause();
                     }
+                    break;
+                case 6:
+                    saveReportsToFiles();
+                    System.out.println("\n✓ Отчеты сохранены в файлы:");
+                    System.out.println("  - financial_report.txt");
+                    System.out.println("  - client_report.txt");
+                    System.out.println("  - daily_dashboard.txt");
+                    pause();
                     break;
                 case 0:
                     return;
@@ -1417,10 +1439,58 @@ public class VideoprokatInteractiveApp {
         }
     }
 
+    private static void saveFinancialDataToFile(String filename) {
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter(filename))) {
+            writer.write("dailyRevenue=" + dailyRevenue + "\n");
+            writer.write("lastUpdate=" + getCurrentDate() + "\n");
+        } catch (IOException e) {
+            System.err.println("Ошибка при сохранении финансовых данных: " + e.getMessage());
+        }
+    }
+
+    private static void loadFinancialDataFromFile(String filename) {
+        try {
+            List<String> lines = Files.readAllLines(Paths.get(filename));
+            for (String line : lines) {
+                if (line.trim().isEmpty()) continue;
+                if (line.startsWith("dailyRevenue=")) {
+                    String value = line.substring("dailyRevenue=".length());
+                    dailyRevenue = Double.parseDouble(value);
+                }
+                // Можно добавить загрузку других финансовых данных при необходимости
+            }
+        } catch (Exception e) {
+            // Файл не найден или ошибка чтения - используем значения по умолчанию
+        }
+    }
+
+    private static void saveReportsToFiles() {
+        saveReportToFile("financial_report.txt", reportGenerator.generateFinancialReport("2025-01-01", "2025-12-31"));
+        saveReportToFile("client_report.txt", reportGenerator.generateClientReport(clients));
+        
+        // Сохраняем дашборд текущего дня
+        List<Rental> activeRentals = rentalManager.getActiveRentals();
+        List<Rental> overdueRentals = rentalManager.getOverdueRentals(getCurrentDate());
+        Map<String, Integer> statistics = catalog.getStatistics();
+        String dashboard = reportGenerator.generateDailyDashboard(activeRentals.size(), 
+            overdueRentals.size(), dailyRevenue, clients.size(), statistics);
+        saveReportToFile("daily_dashboard.txt", dashboard);
+    }
+
+    private static void saveReportToFile(String filename, String content) {
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter(filename))) {
+            writer.write(content);
+        } catch (IOException e) {
+            System.err.println("Ошибка при сохранении отчета: " + e.getMessage());
+        }
+    }
+
     private static void cleanup() {
         saveClientsToFile("clients.txt");
         saveVideoCarriersToFile("videos.txt");
         saveUsersToFile();
+        saveFinancialDataToFile("financial_data.txt");
+        saveReportsToFiles();
         rentalManager.close();
         scanner.close();
     }

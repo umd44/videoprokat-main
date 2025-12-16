@@ -97,22 +97,25 @@ public:
 
 private:
     void initializeSystem() {
-        // Загрузка пользователей из файла
-        loadUsersFromFile();
-        
-        // Если файла пользователей нет, создаем базовых пользователей
-        if (users.empty()) {
-            createDefaultUsers();
-        }
+            // Загрузка пользователей из файла
+            loadUsersFromFile();
 
-        // Загрузка данных из файлов или создание тестовых данных
-        loadDataFromFiles();
-        
-        // Если файлов нет или они пустые, создаем тестовые данные
-        if (clients.empty() && catalog->getAllItems().empty()) {
-            createTestData();
+            // Если файла пользователей нет, создаем базовых пользователей
+            if (users.empty()) {
+                createDefaultUsers();
+            }
+
+            // Загрузка данных из файлов или создание тестовых данных
+            loadDataFromFiles();
+
+            // Загрузка финансовых данных
+            loadFinancialDataFromFile();
+
+            // Если файлов нет или они пустые, создаем тестовые данные
+            if (clients.empty() && catalog->getAllItems().empty()) {
+                createTestData();
+            }
         }
-    }
     
     void createDefaultUsers() {
         users.push_back(new UserReal(1, "operator", "1234", "Operator", "Иванов Иван Иванович"));
@@ -922,12 +925,20 @@ private:
                 rentalDate, returnDate);
             
             if (rental != nullptr) {
+                // Обновляем дневной доход при создании аренды
+                dailyRevenue += rental->getTotalCost();
+                
                 std::cout << "\n✓ Аренда успешно оформлена!\n";
                 std::cout << "ID аренды: " << rental->getRentalId() << "\n";
                 std::cout << "Дата возврата: " << returnDate << "\n";
+                std::cout << "Сумма к оплате: " << std::fixed << std::setprecision(2) 
+                    << rental->getTotalCost() << " руб.\n";
 
                 // Логируем оформление аренды в файл rentals.txt
                 logRental(rental, selectedItems, client, days);
+                
+                // Сохраняем финансовые данные
+                saveFinancialDataToFile("financial_data.txt");
             } else {
                 std::cout << "\n✗ Ошибка при оформлении аренды.\n";
             }
@@ -1062,6 +1073,9 @@ private:
         logReturn(rental, overdueDays, totalReturn, damageProcessed);
         dailyRevenue += totalReturn;
 
+        // Сохраняем финансовые данные
+        saveFinancialDataToFile("financial_data.txt");
+
         pause();
     }
 
@@ -1077,6 +1091,7 @@ private:
             std::cout << "  4. Отчет по просрочкам\n";
             std::cout << "  5. Дашборд текущего дня"
                 << (currentUser->hasPermission("view_all_reports") ? "" : " [НЕДОСТУПНО]") << "\n";
+            std::cout << "  6. Сохранить отчеты в файлы\n";
             std::cout << "  0. Назад\n\n";
 
             int choice = readInt("Выберите пункт меню: ");
@@ -1101,6 +1116,14 @@ private:
                         std::cout << "\n✗ Недостаточно прав.\n";
                         pause();
                     }
+                    break;
+                case 6:
+                    saveReportsToFiles();
+                    std::cout << "\n✓ Отчеты сохранены в файлы:\n";
+                    std::cout << "  - financial_report.txt\n";
+                    std::cout << "  - client_report.txt\n";
+                    std::cout << "  - daily_dashboard.txt\n";
+                    pause();
                     break;
                 case 0:
                     return;
@@ -1626,10 +1649,68 @@ private:
         file.close();
     }
 
+    void saveFinancialDataToFile(const std::string& filename = "financial_data.txt") {
+        std::ofstream file(filename);
+        if (!file.is_open()) return;
+        
+        file << "dailyRevenue=" << dailyRevenue << "\n";
+        file << "lastUpdate=" << getCurrentDate() << "\n";
+        file.close();
+    }
+
+    void loadFinancialDataFromFile(const std::string& filename = "financial_data.txt") {
+        std::ifstream file(filename);
+        if (!file.is_open()) return;
+        
+        std::string line;
+        while (std::getline(file, line)) {
+            if (line.empty()) continue;
+            
+            size_t pos = line.find("=");
+            if (pos != std::string::npos) {
+                std::string key = line.substr(0, pos);
+                std::string value = line.substr(pos + 1);
+                
+                if (key == "dailyRevenue") {
+                    try {
+                        dailyRevenue = std::stod(value);
+                    } catch (const std::exception& e) {
+                        // Игнорируем ошибки парсинга
+                    }
+                }
+                // Можно добавить загрузку других финансовых данных при необходимости
+            }
+        }
+        file.close();
+    }
+
+    void saveReportsToFiles() {
+        saveReportToFile("financial_report.txt", reportGenerator->generateFinancialReport("2025-01-01", "2025-12-31"));
+        saveReportToFile("client_report.txt", reportGenerator->generateClientReport(clients));
+        
+        // Сохраняем дашборд текущего дня
+        auto activeRentals = rentalManager->getActiveRentals();
+        auto overdueRentals = rentalManager->getOverdueRentals(getCurrentDate());
+        auto statistics = catalog->getStatistics();
+        std::string dashboard = reportGenerator->generateDailyDashboard(activeRentals.size(), 
+            overdueRentals.size(), dailyRevenue, clients.size(), statistics);
+        saveReportToFile("daily_dashboard.txt", dashboard);
+    }
+
+    void saveReportToFile(const std::string& filename, const std::string& content) {
+        std::ofstream file(filename);
+        if (!file.is_open()) return;
+        
+        file << content;
+        file.close();
+    }
+
     void cleanup() {
         saveClientsToFile();
         saveVideoCarriersToFile();
         saveUsersToFile();
+        saveFinancialDataToFile();
+        saveReportsToFiles();
         
         if (rentalManager) {
             rentalManager->close();
